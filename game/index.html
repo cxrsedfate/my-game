@@ -1,0 +1,1643 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Chibi Roguelike — Fullscreen + Items + XP + Spells + A*</title>
+  <style>
+    :root{
+      --bg:#070b16;
+      --panel:rgba(255,255,255,.055);
+      --muted:#aab3c2;
+      --text:#e5e7eb;
+      --shadow: rgba(0,0,0,.55);
+      --accent:#34d399;
+      --accent2:#60a5fa;
+      --danger:#fb7185;
+      --gold:#fbbf24;
+    }
+    *{box-sizing:border-box;font-family:system-ui,Segoe UI,Roboto,Arial}
+    html,body{height:100%;margin:0;background:radial-gradient(1100px 700px at 25% 15%, #0c1230, var(--bg));color:var(--text);overflow:hidden}
+    #game{
+      position:fixed;inset:0;width:100vw;height:100vh;display:block;
+      background:#040814;
+    }
+
+    /* UI overlay */
+    .hud{
+      position:fixed; top:14px; right:14px; width:min(380px, calc(100vw - 28px));
+      background:var(--panel);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:18px;
+      box-shadow:0 14px 40px var(--shadow);
+      backdrop-filter: blur(10px);
+      padding:12px;
+      max-height: calc(100vh - 28px);
+      overflow:auto;
+    }
+    .hud h1{font-size:16px;margin:2px 0 8px}
+    .muted{color:var(--muted);font-size:12.5px;line-height:1.35}
+    code.k{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:10px}
+    .row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+    .pill{background:rgba(255,255,255,.06);padding:9px 10px;border-radius:14px;min-width:110px;text-align:center;border:1px solid rgba(255,255,255,.07)}
+    .btn{
+      border:0;border-radius:14px;padding:10px 12px;
+      background:linear-gradient(90deg,var(--accent),#10b981);
+      color:#041016;font-weight:900;cursor:pointer
+    }
+    .btn.secondary{background:linear-gradient(90deg,#93c5fd,var(--accent2))}
+    .btn.warn{background:linear-gradient(90deg,#ffd166,#ff7b7b)}
+    .divider{height:1px;background:rgba(255,255,255,.10);margin:10px 0;border-radius:999px}
+
+    .inv{display:grid;grid-template-columns:repeat(6, 1fr);gap:8px;margin-top:8px}
+    .slot{
+      aspect-ratio:1/1;
+      background:rgba(255,255,255,.05);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius:14px;
+      display:flex;align-items:center;justify-content:center;
+      position:relative;cursor:pointer;
+      transition:transform .08s ease, background .08s ease;
+      user-select:none;
+    }
+    .slot:hover{transform:translateY(-1px);background:rgba(255,255,255,.07)}
+    .slot .count{
+      position:absolute;right:7px;bottom:6px;
+      font-size:12px;color:#0b1220;background:rgba(255,255,255,.85);
+      padding:1px 6px;border-radius:999px;font-weight:900
+    }
+    .slot .tag{
+      position:absolute;left:7px;top:6px;
+      font-size:10px;color:#0b1220;background:rgba(255,255,255,.75);
+      padding:1px 6px;border-radius:999px;font-weight:900
+    }
+
+    .log{
+      margin-top:10px;background:rgba(0,0,0,.25);
+      border-radius:14px;padding:10px;height:220px;overflow:auto;
+      font-size:12.5px;line-height:1.35;color:#dbe3f1;border:1px solid rgba(255,255,255,.06)
+    }
+
+    .tooltip{
+      position:fixed;pointer-events:none;z-index:9999;
+      background:rgba(2,6,23,.92);
+      border:1px solid rgba(255,255,255,.12);
+      color:#e5e7eb;padding:8px 10px;border-radius:12px;
+      font-size:12px;max-width:260px;box-shadow:0 10px 30px rgba(0,0,0,.35);
+      display:none;white-space:pre-line
+    }
+
+    /* Perk modal */
+    .modal{
+      position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+      background:rgba(0,0,0,.55); z-index:9000;
+      padding:18px;
+    }
+    .modal .box{
+      width:min(520px, 96vw);
+      background:rgba(255,255,255,.06);
+      border:1px solid rgba(255,255,255,.12);
+      border-radius:18px;
+      box-shadow:0 20px 60px rgba(0,0,0,.55);
+      backdrop-filter: blur(10px);
+      padding:14px;
+    }
+    .modal h2{margin:4px 0 8px;font-size:16px}
+    .perkGrid{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}
+    .perkBtn{
+      width:100%;
+      border:1px solid rgba(255,255,255,.12);
+      background:rgba(255,255,255,.06);
+      color:var(--text);
+      border-radius:14px;
+      padding:10px 12px;
+      cursor:pointer;
+      text-align:left;
+      font-weight:800;
+    }
+    .perkBtn:hover{background:rgba(255,255,255,.08)}
+    .tiny{font-size:12px;color:var(--muted);font-weight:600}
+
+    /* Small mobile */
+    @media (max-width: 520px){
+      .hud{left:14px;right:14px;width:auto}
+    }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div class="hud">
+    <h1>Chibi Roguelike</h1>
+    <div class="muted">
+      <b>Ходы</b>: <code class="k">WASD</code>/<code class="k">стрелки</code> · <code class="k">Space</code> ждать<br/>
+      <b>Зелье</b>: <code class="k">Enter</code> · <b>Новая</b>: <code class="k">R</code><br/>
+      <b>Спеллы</b>: <code class="k">1</code> огн.шар · <code class="k">2</code> заморозка → затем стрелкой выбрать направление<br/>
+      <b>Экран</b>: <code class="k">F</code> полноэкранный · <code class="k">H</code> скрыть панель
+    </div>
+
+    <div class="row">
+      <div class="pill"><div id="hp">HP: 10/10</div><div class="muted">жизнь</div></div>
+      <div class="pill"><div id="mp">MP: 6/6</div><div class="muted">мана</div></div>
+      <div class="pill"><div id="lvl">Floor: 1</div><div class="muted">этаж</div></div>
+    </div>
+    <div class="row">
+      <div class="pill"><div id="stats">ATK 3 · DEF 0</div><div class="muted">статы</div></div>
+      <div class="pill"><div id="xp">LV 1 · XP 0/10</div><div class="muted">опыт</div></div>
+    </div>
+
+    <div class="row">
+      <button class="btn" id="btnNew">Новая игра</button>
+      <button class="btn secondary" id="btnPotion">Выпить зелье</button>
+      <button class="btn warn" id="btnFS">Fullscreen</button>
+    </div>
+
+    <div class="divider"></div>
+    <div class="muted">Инвентарь (клик = использовать/экипировать):</div>
+    <div class="inv" id="inv"></div>
+
+    <div class="divider"></div>
+    <div class="muted">Журнал:</div>
+    <div class="log" id="log"></div>
+  </div>
+
+  <div class="tooltip" id="tip"></div>
+
+  <div class="modal" id="perkModal" aria-hidden="true">
+    <div class="box">
+      <h2>Уровень повышен! Выбери перк</h2>
+      <div class="muted">Нажми на один вариант ниже — и игра продолжится.</div>
+      <div class="perkGrid" id="perkGrid"></div>
+      <div class="tiny" style="margin-top:10px">Подсказка: огненный шар масштабируется от “Сила магии”.</div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ================= Canvas + Fullscreen sizing =================
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  function resizeCanvas(){
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    canvas.width  = Math.floor(window.innerWidth  * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0); // рисуем в CSS-пикселях
+  }
+  window.addEventListener("resize", resizeCanvas);
+  resizeCanvas();
+
+  // Fullscreen API
+  async function toggleFullscreen(){
+    try{
+      if(!document.fullscreenElement){
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    }catch(e){
+      log("Fullscreen недоступен в этом браузере/режиме.");
+    }
+  }
+
+  // ================= UI refs =================
+  const hud = document.querySelector(".hud");
+  const tipEl = document.getElementById("tip");
+  const logEl = document.getElementById("log");
+  const invEl = document.getElementById("inv");
+  const hpEl = document.getElementById("hp");
+  const mpEl = document.getElementById("mp");
+  const lvlEl = document.getElementById("lvl");
+  const statsEl = document.getElementById("stats");
+  const xpEl = document.getElementById("xp");
+
+  const btnNew = document.getElementById("btnNew");
+  const btnPotion = document.getElementById("btnPotion");
+  const btnFS = document.getElementById("btnFS");
+
+  const perkModal = document.getElementById("perkModal");
+  const perkGrid = document.getElementById("perkGrid");
+
+  function log(msg){
+    const div = document.createElement("div");
+    div.textContent = msg;
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function clearLog(){ logEl.innerHTML = ""; }
+
+  function showTip(x,y,text){
+    tipEl.style.left = (x + 12) + "px";
+    tipEl.style.top  = (y + 12) + "px";
+    tipEl.textContent = text;
+    tipEl.style.display = "block";
+  }
+  function hideTip(){ tipEl.style.display = "none"; }
+
+  // ================= Game settings =================
+  const W = 60, H = 45;           // tile map size
+  const TILE = 16;               // tile size (render)
+  const FOV_R = 10;
+  const MAX_ROOMS = 12;
+  const ROOM_MIN = 5, ROOM_MAX = 12;
+
+  const TILE_WALL = 0, TILE_FLOOR = 1;
+
+  const rand = (a,b)=> Math.floor(Math.random()*(b-a+1))+a;
+
+  // ================= Sprite sheet (offscreen atlas) =================
+  const sheet = document.createElement("canvas");
+  const S = 32, SHEET_COLS = 10, SHEET_ROWS = 5;
+  sheet.width = S*SHEET_COLS;
+  sheet.height = S*SHEET_ROWS;
+  const sctx = sheet.getContext("2d");
+
+  const SPR = {
+    // row0: player idle/hit + icons
+    player:  { idle:[{c:0,r:0},{c:1,r:0}], hit:[{c:2,r:0},{c:3,r:0}] },
+    stairs:  {c:4,r:0},
+    potion:  {c:5,r:0},
+    heart:   {c:6,r:0},
+    sword:   {c:7,r:0},
+    armor:   {c:8,r:0},
+    scroll:  {c:9,r:0},
+
+    // row1..3 enemies
+    goblin:  { idle:[{c:0,r:1},{c:1,r:1}], hit:[{c:2,r:1},{c:3,r:1}] },
+    slime:   { idle:[{c:0,r:2},{c:1,r:2}], hit:[{c:2,r:2},{c:3,r:2}] },
+    skeleton:{ idle:[{c:0,r:3},{c:1,r:3}], hit:[{c:2,r:3},{c:3,r:3}] },
+
+    // row4 extra: wand/staff + ice icon + fire icon
+    staff:   {c:0,r:4},
+    fire:    {c:1,r:4},
+    ice:     {c:2,r:4},
+    shield:  {c:3,r:4},
+  };
+
+  function roundRect(g,x,y,w,h,r){
+    const rr = Math.min(r, w/2, h/2);
+    g.beginPath();
+    g.moveTo(x+rr,y);
+    g.arcTo(x+w,y,x+w,y+h,rr);
+    g.arcTo(x+w,y+h,x,y+h,rr);
+    g.arcTo(x,y+h,x,y,rr);
+    g.arcTo(x,y,x+w,y,rr);
+    g.closePath();
+  }
+  function drawToSheetCell(col,row, painter){
+    const x = col*S, y = row*S;
+    sctx.clearRect(x,y,S,S);
+    painter(x,y,S,S);
+  }
+
+  function paintChibiBase(x,y,w,h, opts){
+    const g = sctx;
+    // shadow
+    g.fillStyle = "rgba(0,0,0,0.25)";
+    g.beginPath();
+    g.ellipse(x+w/2, y+h*0.78, w*0.28, h*0.10, 0, 0, Math.PI*2);
+    g.fill();
+
+    // body
+    g.fillStyle = opts.body;
+    roundRect(g, x+w*0.28, y+h*0.48, w*0.44, h*0.28, 8);
+    g.fill();
+
+    // head
+    g.fillStyle = opts.face;
+    roundRect(g, x+w*0.25, y+h*0.18, w*0.50, h*0.36, 10);
+    g.fill();
+
+    // hood/hair
+    g.fillStyle = opts.hood;
+    roundRect(g, x+w*0.25, y+h*0.18, w*0.50, h*0.14, 10);
+    g.fill();
+
+    // eyes
+    g.fillStyle = opts.eye || "#0b1220";
+    g.fillRect(x+w*0.38, y+h*0.34, w*0.06, h*0.06);
+    g.fillRect(x+w*0.56, y+h*0.34, w*0.06, h*0.06);
+
+    // highlights
+    g.fillStyle = "rgba(255,255,255,0.85)";
+    g.fillRect(x+w*0.39, y+h*0.35, w*0.02, h*0.02);
+    g.fillRect(x+w*0.57, y+h*0.35, w*0.02, h*0.02);
+
+    // blush
+    g.fillStyle = opts.blush || "rgba(251,113,133,0.35)";
+    g.fillRect(x+w*0.33, y+h*0.40, w*0.08, h*0.04);
+    g.fillRect(x+w*0.59, y+h*0.40, w*0.08, h*0.04);
+
+    // belt detail
+    g.fillStyle = "rgba(0,0,0,0.22)";
+    g.fillRect(x+w*0.28, y+h*0.60, w*0.44, h*0.05);
+  }
+
+  function paintWeaponSword(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    g.fillRect(x+w*0.72+1, y+h*0.45+1, w*0.06, h*0.22);
+    g.fillStyle="#cbd5e1";
+    g.fillRect(x+w*0.72, y+h*0.45, w*0.06, h*0.22);
+    g.fillStyle="#94a3b8";
+    g.fillRect(x+w*0.70, y+h*0.54, w*0.10, h*0.05);
+  }
+
+  function paintStairs(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    g.fillRect(x+w*0.18+1, y+h*0.34+1, w*0.64, h*0.46);
+    g.fillStyle="#93c5fd";
+    roundRect(g, x+w*0.18, y+h*0.34, w*0.64, h*0.46, 7);
+    g.fill();
+    g.fillStyle="rgba(255,255,255,0.35)";
+    g.fillRect(x+w*0.24, y+h*0.42, w*0.52, h*0.06);
+    g.fillStyle="rgba(0,0,0,0.18)";
+    g.fillRect(x+w*0.24, y+h*0.52, w*0.52, h*0.06);
+    g.fillRect(x+w*0.24, y+h*0.62, w*0.52, h*0.06);
+  }
+
+  function paintPotion(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    g.fillRect(x+w*0.40+1, y+h*0.34+1, w*0.20, h*0.40);
+    g.fillStyle="#fda4af";
+    roundRect(g, x+w*0.40, y+h*0.34, w*0.20, h*0.40, 6); g.fill();
+    g.fillStyle="rgba(255,255,255,0.35)";
+    g.fillRect(x+w*0.44, y+h*0.42, w*0.04, h*0.10);
+    g.fillStyle="#94a3b8";
+    roundRect(g, x+w*0.43, y+h*0.24, w*0.14, h*0.10, 5); g.fill();
+  }
+
+  function paintHeart(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.22)";
+    g.beginPath();
+    g.moveTo(x+w*0.50+1, y+h*0.62+1);
+    g.bezierCurveTo(x+w*0.20+1, y+h*0.40+1, x+w*0.28+1, y+h*0.18+1, x+w*0.44+1, y+h*0.26+1);
+    g.bezierCurveTo(x+w*0.56+1, y+h*0.18+1, x+w*0.80+1, y+h*0.40+1, x+w*0.50+1, y+h*0.62+1);
+    g.fill();
+    g.fillStyle="#fb7185";
+    g.beginPath();
+    g.moveTo(x+w*0.50, y+h*0.62);
+    g.bezierCurveTo(x+w*0.20, y+h*0.40, x+w*0.28, y+h*0.18, x+w*0.44, y+h*0.26);
+    g.bezierCurveTo(x+w*0.56, y+h*0.18, x+w*0.80, y+h*0.40, x+w*0.50, y+h*0.62);
+    g.fill();
+    g.fillStyle="rgba(255,255,255,0.35)";
+    g.fillRect(x+w*0.42, y+h*0.30, w*0.06, h*0.06);
+  }
+
+  function paintIconSword(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    g.fillRect(x+w*0.46+1,y+h*0.16+1,w*0.08,h*0.55);
+    g.fillStyle="#e5e7eb";
+    g.fillRect(x+w*0.46,y+h*0.16,w*0.08,h*0.55);
+    g.fillStyle="#94a3b8";
+    g.fillRect(x+w*0.40,y+h*0.40,w*0.20,h*0.06);
+    g.fillStyle="#fbbf24";
+    g.fillRect(x+w*0.47,y+h*0.71,w*0.06,h*0.08);
+  }
+
+  function paintIconArmor(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    roundRect(g,x+w*0.28+1,y+h*0.24+1,w*0.44,h*0.52,10); g.fill();
+    g.fillStyle="#93c5fd";
+    roundRect(g,x+w*0.28,y+h*0.24,w*0.44,h*0.52,10); g.fill();
+    g.fillStyle="rgba(255,255,255,0.25)";
+    g.fillRect(x+w*0.36,y+h*0.30,w*0.06,h*0.36);
+  }
+
+  function paintIconScroll(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="rgba(0,0,0,0.25)";
+    roundRect(g,x+w*0.30+1,y+h*0.22+1,w*0.40,h*0.56,10); g.fill();
+    g.fillStyle="#fde68a";
+    roundRect(g,x+w*0.30,y+h*0.22,w*0.40,h*0.56,10); g.fill();
+    g.fillStyle="#f59e0b";
+    g.fillRect(x+w*0.34,y+h*0.30,w*0.32,h*0.05);
+    g.fillStyle="rgba(0,0,0,0.18)";
+    g.fillRect(x+w*0.34,y+h*0.40,w*0.26,h*0.04);
+    g.fillRect(x+w*0.34,y+h*0.48,w*0.28,h*0.04);
+  }
+
+  function paintIconStaff(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="#b45309";
+    g.fillRect(x+w*0.48,y+h*0.18,w*0.08,h*0.62);
+    g.fillStyle="#93c5fd";
+    g.beginPath(); g.arc(x+w*0.52,y+h*0.20,w*0.10,0,Math.PI*2); g.fill();
+  }
+
+  function paintIconFire(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="#fb7185";
+    g.beginPath();
+    g.moveTo(x+w*0.50,y+h*0.18);
+    g.bezierCurveTo(x+w*0.36,y+h*0.34, x+w*0.36,y+h*0.54, x+w*0.50,y+h*0.70);
+    g.bezierCurveTo(x+w*0.64,y+h*0.54, x+w*0.64,y+h*0.34, x+w*0.50,y+h*0.18);
+    g.fill();
+    g.fillStyle="rgba(255,255,255,0.25)";
+    g.fillRect(x+w*0.48,y+h*0.34,w*0.06,h*0.10);
+  }
+
+  function paintIconIce(x,y,w,h){
+    const g=sctx;
+    g.fillStyle="#60a5fa";
+    g.beginPath();
+    g.moveTo(x+w*0.50,y+h*0.18);
+    g.lineTo(x+w*0.58,y+h*0.36);
+    g.lineTo(x+w*0.78,y+h*0.38);
+    g.lineTo(x+w*0.62,y+h*0.52);
+    g.lineTo(x+w*0.70,y+h*0.70);
+    g.lineTo(x+w*0.50,y+h*0.60);
+    g.lineTo(x+w*0.30,y+h*0.70);
+    g.lineTo(x+w*0.38,y+h*0.52);
+    g.lineTo(x+w*0.22,y+h*0.38);
+    g.lineTo(x+w*0.42,y+h*0.36);
+    g.closePath();
+    g.fill();
+  }
+
+  function buildSpriteSheet(){
+    // player
+    drawToSheetCell(0,0,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#34d399",hood:"#065f46",face:"#f5d0c5"}); paintWeaponSword(x,y,w,h); });
+    drawToSheetCell(1,0,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#34d399",hood:"#065f46",face:"#f5d0c5"}); paintWeaponSword(x,y-1,w,h); });
+    drawToSheetCell(2,0,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#34d399",hood:"#065f46",face:"#f5d0c5"}); sctx.fillStyle="rgba(251,113,133,0.20)"; sctx.fillRect(x+w*0.25,y+h*0.18,w*0.50,h*0.36); paintWeaponSword(x,y,w,h); });
+    drawToSheetCell(3,0,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#34d399",hood:"#065f46",face:"#f5d0c5"}); sctx.fillStyle="rgba(251,113,133,0.30)"; sctx.fillRect(x+w*0.25,y+h*0.18+1,w*0.50,h*0.36); paintWeaponSword(x,y-1,w,h); });
+
+    // icons
+    drawToSheetCell(4,0,paintStairs);
+    drawToSheetCell(5,0,paintPotion);
+    drawToSheetCell(6,0,paintHeart);
+    drawToSheetCell(7,0,paintIconSword);
+    drawToSheetCell(8,0,paintIconArmor);
+    drawToSheetCell(9,0,paintIconScroll);
+
+    // enemies
+    drawToSheetCell(0,1,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#fbbf24",hood:"#b45309",face:"#fde68a",blush:"rgba(251,113,133,0.22)"}); sctx.fillStyle="#fcd34d"; sctx.fillRect(x+w*0.22,y+h*0.30,w*0.05,h*0.07); sctx.fillRect(x+w*0.73,y+h*0.30,w*0.05,h*0.07); });
+    drawToSheetCell(1,1,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#fbbf24",hood:"#b45309",face:"#fde68a",blush:"rgba(251,113,133,0.22)"}); sctx.fillStyle="#fcd34d"; sctx.fillRect(x+w*0.22,y+h*0.30+1,w*0.05,h*0.07); sctx.fillRect(x+w*0.73,y+h*0.30+1,w*0.05,h*0.07); });
+    drawToSheetCell(2,1,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#fbbf24",hood:"#b45309",face:"#fde68a"}); sctx.fillStyle="rgba(255,0,0,0.18)"; sctx.fillRect(x+w*0.25,y+h*0.18,w*0.50,h*0.58); });
+    drawToSheetCell(3,1,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#fbbf24",hood:"#b45309",face:"#fde68a"}); sctx.fillStyle="rgba(255,0,0,0.22)"; sctx.fillRect(x+w*0.25,y+h*0.18+1,w*0.50,h*0.58); });
+
+    drawToSheetCell(0,2,(x,y,w,h)=>{
+      sctx.fillStyle="rgba(0,0,0,0.25)";
+      sctx.beginPath(); sctx.ellipse(x+w/2,y+h*0.78,w*0.30,h*0.10,0,0,Math.PI*2); sctx.fill();
+      sctx.fillStyle="#a78bfa"; roundRect(sctx,x+w*0.28,y+h*0.44,w*0.44,h*0.34,10); sctx.fill();
+      sctx.fillStyle="rgba(255,255,255,0.30)"; sctx.fillRect(x+w*0.36,y+h*0.50,w*0.10,h*0.08);
+      sctx.fillStyle="#0b1220"; sctx.fillRect(x+w*0.40,y+h*0.62,w*0.06,h*0.06); sctx.fillRect(x+w*0.54,y+h*0.62,w*0.06,h*0.06);
+    });
+    drawToSheetCell(1,2,(x,y,w,h)=>{
+      sctx.fillStyle="rgba(0,0,0,0.25)";
+      sctx.beginPath(); sctx.ellipse(x+w/2,y+h*0.78,w*0.30,h*0.10,0,0,Math.PI*2); sctx.fill();
+      sctx.fillStyle="#a78bfa"; roundRect(sctx,x+w*0.28,y+h*0.45,w*0.44,h*0.33,10); sctx.fill();
+      sctx.fillStyle="rgba(255,255,255,0.30)"; sctx.fillRect(x+w*0.36,y+h*0.51,w*0.10,h*0.08);
+      sctx.fillStyle="#0b1220"; sctx.fillRect(x+w*0.40,y+h*0.62,w*0.06,h*0.06); sctx.fillRect(x+w*0.54,y+h*0.62,w*0.06,h*0.06);
+    });
+    drawToSheetCell(2,2,(x,y,w,h)=>{ sctx.fillStyle="#a78bfa"; roundRect(sctx,x+w*0.28,y+h*0.44,w*0.44,h*0.34,10); sctx.fill(); sctx.fillStyle="rgba(96,165,250,0.35)"; roundRect(sctx,x+w*0.28,y+h*0.44,w*0.44,h*0.34,10); sctx.fill(); });
+    drawToSheetCell(3,2,(x,y,w,h)=>{ sctx.fillStyle="#a78bfa"; roundRect(sctx,x+w*0.28,y+h*0.45,w*0.44,h*0.33,10); sctx.fill(); sctx.fillStyle="rgba(96,165,250,0.45)"; roundRect(sctx,x+w*0.28,y+h*0.45,w*0.44,h*0.33,10); sctx.fill(); });
+
+    drawToSheetCell(0,3,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#e5e7eb",hood:"#cbd5e1",face:"#f8fafc",blush:"rgba(251,113,133,0.18)"}); sctx.fillStyle="rgba(0,0,0,0.18)"; sctx.fillRect(x+w*0.34,y+h*0.58,w*0.32,h*0.04); sctx.fillRect(x+w*0.34,y+h*0.66,w*0.32,h*0.04); });
+    drawToSheetCell(1,3,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#e5e7eb",hood:"#cbd5e1",face:"#f8fafc",blush:"rgba(251,113,133,0.18)"}); sctx.fillStyle="rgba(0,0,0,0.18)"; sctx.fillRect(x+w*0.34,y+h*0.58+1,w*0.32,h*0.04); sctx.fillRect(x+w*0.34,y+h*0.66+1,w*0.32,h*0.04); });
+    drawToSheetCell(2,3,(x,y,w,h)=>{ paintChibiBase(x,y,w,h,{body:"#e5e7eb",hood:"#cbd5e1",face:"#f8fafc"}); sctx.fillStyle="rgba(255,0,0,0.18)"; sctx.fillRect(x+w*0.25,y+h*0.18,w*0.50,h*0.58); });
+    drawToSheetCell(3,3,(x,y,w,h)=>{ paintChibiBase(x,y+1,w,h,{body:"#e5e7eb",hood:"#cbd5e1",face:"#f8fafc"}); sctx.fillStyle="rgba(255,0,0,0.22)"; sctx.fillRect(x+w*0.25,y+h*0.18+1,w*0.50,h*0.58); });
+
+    // row4 icons
+    drawToSheetCell(0,4,paintIconStaff);
+    drawToSheetCell(1,4,paintIconFire);
+    drawToSheetCell(2,4,paintIconIce);
+    drawToSheetCell(3,4,paintIconArmor); // reuse as "shield" style
+  }
+  buildSpriteSheet();
+
+  function drawSprite(cell, dx, dy, dw, dh){
+    if(!cell || typeof cell.c !== "number" || typeof cell.r !== "number") return;
+    const sx = cell.c * S, sy = cell.r * S;
+    ctx.drawImage(sheet, sx, sy, S, S, dx, dy, dw, dh);
+  }
+  function spriteFrameIdle(name, t){
+    const def = SPR.player.idle[0];
+    const pack = SPR[name];
+    if(!pack || !pack.idle || pack.idle.length === 0) return def;
+    const idx = Math.floor((t/160) % pack.idle.length);
+    return pack.idle[idx] || def;
+  }
+  function spriteFrameHit(name, t){
+    const def = SPR.player.hit?.[0] || SPR.player.idle[0];
+    const pack = SPR[name];
+    if(!pack || !pack.hit || pack.hit.length === 0) return def;
+    const idx = Math.floor((t/90) % pack.hit.length);
+    return pack.hit[idx] || def;
+  }
+
+  // ================= Game state =================
+  let floorNum, map, explored, visible;
+  let player, monsters, items, stairs;
+  let gameOver = false;
+
+  // animation + fx
+  let lastT = performance.now();
+  let animT = 0;
+  let shakeT = 0;
+  let shakePow = 0;
+  let hitStopT = 0;
+  const particles = [];
+
+  // spells input mode
+  let castMode = null; // "fireball" | "freeze" | null
+
+  // UI toggle
+  let hudHidden = false;
+
+  // ================= Items & equipment =================
+  // item shapes: {x,y, kind:"potion"|"weapon"|"armor"|"scroll", subkind:"sword"|"staff"|..., atk,def, spell, name}
+  // player inventory is simple "counts + equipped objects"
+  const SCROLLS = {
+    fireball: { name:"Свиток огненного шара", icon:"fire", desc:"Каст огн.шара без маны." },
+    freeze:   { name:"Свиток заморозки", icon:"ice",  desc:"Замораживает врагов по линии." },
+  };
+
+  function makeWeapon(){
+    const roll = Math.random();
+    if(roll < 0.55){
+      const atk = rand(1,3) + Math.floor(floorNum/2);
+      return {kind:"weapon", subkind:"sword", name:`Меч +${atk}`, atk, def:0, mp:0, spellPower:0};
+    } else {
+      const atk = rand(0,2) + Math.floor(floorNum/3);
+      const mp = rand(1,2);
+      const sp = rand(1,2);
+      return {kind:"weapon", subkind:"staff", name:`Посох +${atk} ATK, +${mp} MP`, atk, def:0, mp, spellPower:sp};
+    }
+  }
+
+  function makeArmor(){
+    const def = rand(1,3) + Math.floor(floorNum/2);
+    return {kind:"armor", subkind:"armor", name:`Броня +${def}`, atk:0, def, mp:0, spellPower:0};
+  }
+
+  function makeScroll(){
+    const which = (Math.random()<0.5) ? "fireball" : "freeze";
+    return {kind:"scroll", subkind:which, name:SCROLLS[which].name, spell:which};
+  }
+
+  function itemIcon(item){
+    if(item.kind==="potion") return SPR.potion;
+    if(item.kind==="weapon") return (item.subkind==="staff") ? SPR.staff : SPR.sword;
+    if(item.kind==="armor") return SPR.armor;
+    if(item.kind==="scroll") return SPR.scroll;
+    return SPR.heart;
+  }
+
+  // ================= Dungeon generation =================
+  function newMap(){
+    map = Array.from({length:H}, ()=> Array(W).fill(TILE_WALL));
+    explored = Array.from({length:H}, ()=> Array(W).fill(false));
+    visible = Array.from({length:H}, ()=> Array(W).fill(false));
+
+    const rooms = [];
+    function carveRoom(r){
+      for(let y=r.y; y<r.y+r.h; y++)
+        for(let x=r.x; x<r.x+r.w; x++)
+          map[y][x] = TILE_FLOOR;
+    }
+    function intersects(a,b){
+      return !(a.x+a.w+1 <= b.x || b.x+b.w+1 <= a.x || a.y+a.h+1 <= b.y || b.y+b.h+1 <= a.y);
+    }
+    function center(r){ return {x: Math.floor(r.x + r.w/2), y: Math.floor(r.y + r.h/2)}; }
+    function carveH(x1,x2,y){
+      const a=Math.min(x1,x2), b=Math.max(x1,x2);
+      for(let x=a; x<=b; x++) map[y][x]=TILE_FLOOR;
+    }
+    function carveV(y1,y2,x){
+      const a=Math.min(y1,y2), b=Math.max(y1,y2);
+      for(let y=a; y<=b; y++) map[y][x]=TILE_FLOOR;
+    }
+
+    for(let i=0;i<MAX_ROOMS;i++){
+      const r = { w: rand(ROOM_MIN, ROOM_MAX), h: rand(ROOM_MIN, ROOM_MAX) };
+      r.x = rand(1, W - r.w - 2);
+      r.y = rand(1, H - r.h - 2);
+      if(rooms.some(rr => intersects(r, rr))) continue;
+
+      carveRoom(r);
+      if(rooms.length){
+        const c1 = center(rooms[rooms.length-1]);
+        const c2 = center(r);
+        if(Math.random()<0.5){ carveH(c1.x,c2.x,c1.y); carveV(c1.y,c2.y,c2.x); }
+        else { carveV(c1.y,c2.y,c1.x); carveH(c1.x,c2.x,c2.y); }
+      }
+      rooms.push(r);
+    }
+
+    if(!rooms.length){
+      for(let y=10;y<35;y++) for(let x=10;x<50;x++) map[y][x]=TILE_FLOOR;
+      rooms.push({x:10,y:10,w:40,h:25});
+    }
+    return rooms;
+  }
+  function isWalkable(x,y){
+    return x>=0 && y>=0 && x<W && y<H && map[y][x]===TILE_FLOOR;
+  }
+
+  // ================= Spawn =================
+  function spawnEntities(rooms){
+    monsters = [];
+    items = [];
+
+    const centers = rooms.map(r=>({x:Math.floor(r.x+r.w/2), y:Math.floor(r.y+r.h/2)}));
+
+    const start = centers[0];
+    player = {
+      x:start.x, y:start.y,
+      hp:10, maxHp:10,
+      mp:6, maxMp:6,
+      baseAtk:3, baseDef:0,
+      potions:0,
+      scrolls: {fireball:0, freeze:0},
+      // equipment
+      weapon: null,
+      armor: null,
+      // perks / progression
+      level:1, xp:0, nextXp:10,
+      spellPower:0, // perks+staff
+      // fx
+      hitFlash:0,
+    };
+
+    const end = centers[centers.length-1];
+    stairs = {x:end.x, y:end.y};
+
+    const enemyTypes = [
+      {type:"goblin",  baseHp:[4,7], atk:[1,2], xp:[4,6]},
+      {type:"slime",   baseHp:[3,6], atk:[1,1], xp:[3,5]},
+      {type:"skeleton",baseHp:[5,8], atk:[1,3], xp:[5,7]},
+    ];
+
+    for(let i=1;i<rooms.length;i++){
+      const r = rooms[i];
+
+      const nM = (Math.random()<0.8) ? rand(0,2) : rand(1,3);
+      for(let k=0;k<nM;k++){
+        const x = rand(r.x+1, r.x+r.w-2);
+        const y = rand(r.y+1, r.y+r.h-2);
+        if((x===player.x && y===player.y) || (x===stairs.x && y===stairs.y)) continue;
+        if(monsters.some(m=>m.x===x && m.y===y)) continue;
+
+        const t = enemyTypes[rand(0, enemyTypes.length-1)];
+        monsters.push({
+          x,y,
+          type:t.type,
+          hp: rand(t.baseHp[0], t.baseHp[1]) + Math.floor(floorNum/2),
+          maxHp: 0, // filled below
+          atk: rand(t.atk[0], t.atk[1]) + (floorNum%3===0?1:0),
+          xpValue: rand(t.xp[0], t.xp[1]) + Math.floor(floorNum/2),
+          hitFlash:0,
+          frozen:0, // turns
+        });
+      }
+
+      // loot spawns
+      if(Math.random()<0.55){
+        const x = rand(r.x+1, r.x+r.w-2);
+        const y = rand(r.y+1, r.y+r.h-2);
+        if(!(x===stairs.x && y===stairs.y)) items.push({x,y, kind:"potion"});
+      }
+      if(Math.random()<0.28){
+        const x = rand(r.x+1, r.x+r.w-2);
+        const y = rand(r.y+1, r.y+r.h-2);
+        if(!(x===stairs.x && y===stairs.y)) items.push({x,y, ...makeScroll()});
+      }
+      if(Math.random()<0.22){
+        const x = rand(r.x+1, r.x+r.w-2);
+        const y = rand(r.y+1, r.y+r.h-2);
+        if(!(x===stairs.x && y===stairs.y)) items.push({x,y, ...makeWeapon()});
+      }
+      if(Math.random()<0.18){
+        const x = rand(r.x+1, r.x+r.w-2);
+        const y = rand(r.y+1, r.y+r.h-2);
+        if(!(x===stairs.x && y===stairs.y)) items.push({x,y, ...makeArmor()});
+      }
+    }
+
+    // set maxHp for enemies now
+    for(const m of monsters) m.maxHp = Math.max(m.hp, m.maxHp||m.hp);
+  }
+
+  // ================= FOV =================
+  function los(x0,y0,x1,y1){
+    let dx = Math.abs(x1-x0), dy = Math.abs(y1-y0);
+    let sx = x0<x1 ? 1 : -1;
+    let sy = y0<y1 ? 1 : -1;
+    let err = dx - dy;
+    let x=x0, y=y0;
+    while(true){
+      if(x===x1 && y===y1) return true;
+      if(!(x===x0 && y===y0) && map[y][x]===TILE_WALL) return false;
+      const e2 = 2*err;
+      if(e2 > -dy){ err -= dy; x += sx; }
+      if(e2 < dx){ err += dx; y += sy; }
+      if(x<0||y<0||x>=W||y>=H) return false;
+    }
+  }
+  function computeFOV(){
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++) visible[y][x]=false;
+    for(let y=player.y-FOV_R; y<=player.y+FOV_R; y++){
+      for(let x=player.x-FOV_R; x<=player.x+FOV_R; x++){
+        if(x<0||y<0||x>=W||y>=H) continue;
+        const d = Math.hypot(x-player.x, y-player.y);
+        if(d<=FOV_R && los(player.x, player.y, x, y)){
+          visible[y][x]=true;
+          explored[y][x]=true;
+        }
+      }
+    }
+  }
+
+  function monsterAt(x,y){ return monsters.find(m=>m.x===x && m.y===y); }
+  function itemAt(x,y){ return items.find(it=>it.x===x && it.y===y); }
+
+  // ================= Derived stats =================
+  function getAtk(){
+    const w = player.weapon;
+    return player.baseAtk + (w?.atk||0);
+  }
+  function getDef(){
+    const a = player.armor;
+    return player.baseDef + (a?.def||0);
+  }
+  function getMaxMp(){
+    const w = player.weapon;
+    return player.maxMp + (w?.mp||0);
+  }
+  function getSpellPower(){
+    const w = player.weapon;
+    return player.spellPower + (w?.spellPower||0);
+  }
+
+  // ================= FX =================
+  function addHitFx(tx,ty,power=1){
+    shakeT = 130;
+    shakePow = Math.max(shakePow, 3.2 * power);
+    hitStopT = Math.max(hitStopT, 55);
+
+    const cx = (tx + 0.5) * TILE;
+    const cy = (ty + 0.5) * TILE;
+    for(let i=0;i<10;i++){
+      const a = Math.random()*Math.PI*2;
+      const sp = 50 + Math.random()*90;
+      particles.push({ x:cx, y:cy, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - 30, life:0, ttl: 260 + Math.random()*220 });
+    }
+  }
+  function updateParticles(dt){
+    for(const p of particles){
+      p.life += dt;
+      p.vy += 220 * (dt/1000);
+      p.x += p.vx * (dt/1000);
+      p.y += p.vy * (dt/1000);
+      p.vx *= Math.pow(0.985, dt/16.6);
+      p.vy *= Math.pow(0.985, dt/16.6);
+    }
+    for(let i=particles.length-1;i>=0;i--){
+      if(particles[i].life >= particles[i].ttl) particles.splice(i,1);
+    }
+  }
+
+  // ================= XP / Level / Perks =================
+  function grantXP(amount){
+    player.xp += amount;
+    log(`+${amount} XP`);
+    while(player.xp >= player.nextXp){
+      player.xp -= player.nextXp;
+      player.level++;
+      player.nextXp = Math.floor(player.nextXp * 1.35) + 5;
+      // small baseline gain
+      player.maxHp += 1;
+      player.hp = Math.min(player.maxHp, player.hp + 1);
+      player.maxMp += 1;
+      player.mp = Math.min(getMaxMp(), player.mp + 1);
+      openPerkChoice();
+    }
+  }
+
+  function openPerkChoice(){
+    const perks = [
+      { title:"+2 ATK", desc:"Сильнее удары в ближнем бою.", apply:()=>{ player.baseAtk += 2; } },
+      { title:"+2 DEF", desc:"Меньше урона от врагов.", apply:()=>{ player.baseDef += 2; } },
+      { title:"+4 Max HP", desc:"Выживаемость.", apply:()=>{ player.maxHp += 4; player.hp = Math.min(player.maxHp, player.hp + 2); } },
+      { title:"+3 Max MP", desc:"Больше магии.", apply:()=>{ player.maxMp += 3; player.mp = Math.min(getMaxMp(), player.mp + 2); } },
+      { title:"+2 Сила магии", desc:"Огненный шар больнее, заморозка дальше.", apply:()=>{ player.spellPower += 2; } },
+    ];
+
+    // choose 3 random unique
+    const picked = [];
+    while(picked.length < 3){
+      const p = perks[rand(0, perks.length-1)];
+      if(!picked.includes(p)) picked.push(p);
+    }
+
+    perkGrid.innerHTML = "";
+    picked.forEach(p=>{
+      const b = document.createElement("button");
+      b.className = "perkBtn";
+      b.innerHTML = `${p.title}<div class="tiny">${p.desc}</div>`;
+      b.addEventListener("click", ()=>{
+        p.apply();
+        perkModal.style.display="none";
+        perkModal.setAttribute("aria-hidden","true");
+        updateUI(); refreshInventoryUI();
+        log(`Перк выбран: ${p.title}`);
+      });
+      perkGrid.appendChild(b);
+    });
+
+    perkModal.style.display="flex";
+    perkModal.setAttribute("aria-hidden","false");
+  }
+
+  // ================= Combat =================
+  function playerAttack(m){
+    const dmg = Math.max(1, getAtk());
+    m.hp -= dmg;
+    player.hitFlash = 160;
+    m.hitFlash = 220;
+    addHitFx(m.x, m.y, 1);
+    log(`Ты ударил врага (-${dmg} HP).`);
+
+    if(m.hp<=0){
+      log(`Враг повержен.`);
+      grantXP(m.xpValue);
+
+      // drops
+      const dropRoll = Math.random();
+      if(dropRoll < 0.18) items.push({x:m.x,y:m.y,kind:"potion"});
+      else if(dropRoll < 0.32) items.push({x:m.x,y:m.y,...makeScroll()});
+      else if(dropRoll < 0.42) items.push({x:m.x,y:m.y,...makeWeapon()});
+      else if(dropRoll < 0.50) items.push({x:m.x,y:m.y,...makeArmor()});
+
+      monsters = monsters.filter(mm=>mm!==m);
+    }
+  }
+
+  function monsterAttack(m){
+    const raw = m.atk;
+    const mitig = Math.floor(getDef()/2);
+    const dmg = Math.max(1, raw - mitig);
+    player.hp -= dmg;
+    player.hitFlash = 240;
+    m.hitFlash = 120;
+    addHitFx(player.x, player.y, 1.1);
+    log(`Враг ударил тебя (-${dmg} HP).`);
+    if(player.hp<=0){
+      player.hp = 0;
+      gameOver = true;
+      log(`Ты погиб. Нажми "Новая игра".`);
+    }
+  }
+
+  // ================= Spells =================
+  function startCast(mode){
+    if(gameOver) return;
+    castMode = mode;
+    if(mode==="fireball"){
+      log("Огненный шар: выбери направление стрелкой/WASD.");
+    } else if(mode==="freeze"){
+      log("Заморозка: выбери направление стрелкой/WASD.");
+    }
+  }
+
+  function castInDirection(dx,dy){
+    if(!castMode) return false;
+
+    const mode = castMode;
+    castMode = null;
+
+    const sp = getSpellPower();
+    if(mode==="fireball"){
+      const cost = 3;
+      const range = 6 + Math.floor(sp/2);
+      let useScroll = false;
+      if(player.mp < cost){
+        if(player.scrolls.fireball>0){ player.scrolls.fireball--; useScroll = true; }
+        else { log("Не хватает маны (и нет свитка)."); return true; }
+      } else {
+        player.mp -= cost;
+      }
+
+      // find first monster along ray within range, else explosion at max range tile if walkable
+      let tx = player.x, ty = player.y;
+      let hitM = null;
+      for(let i=1;i<=range;i++){
+        const nx = player.x + dx*i;
+        const ny = player.y + dy*i;
+        if(nx<0||ny<0||nx>=W||ny>=H) break;
+        if(map[ny][nx]===TILE_WALL){ tx = nx-dx; ty=ny-dy; break; }
+        tx = nx; ty = ny;
+        const m = monsterAt(nx,ny);
+        if(m){ hitM = m; break; }
+      }
+
+      const dmg = 4 + sp; // scales
+      log(useScroll ? "Свиток: огненный шар!" : "Огненный шар!");
+      addHitFx(tx,ty, 1.4);
+
+      // AoE radius 1
+      for(const m of [...monsters]){
+        const d = Math.abs(m.x - tx) + Math.abs(m.y - ty);
+        if(d<=1){
+          m.hp -= dmg;
+          m.hitFlash = 240;
+          if(m.hp<=0){
+            log(`Враг сгорел!`);
+            grantXP(m.xpValue);
+            monsters = monsters.filter(mm=>mm!==m);
+          }
+        }
+      }
+      endPlayerTurn();
+      return true;
+    }
+
+    if(mode==="freeze"){
+      const cost = 2;
+      const range = 7 + sp; // scales
+      let useScroll = false;
+      if(player.mp < cost){
+        if(player.scrolls.freeze>0){ player.scrolls.freeze--; useScroll = true; }
+        else { log("Не хватает маны (и нет свитка)."); return true; }
+      } else {
+        player.mp -= cost;
+      }
+
+      log(useScroll ? "Свиток: заморозка!" : "Заморозка!");
+      // freeze first 2 monsters in line (or up to 3 with high sp)
+      const maxTargets = (sp>=6) ? 3 : 2;
+      let frozenCount = 0;
+
+      for(let i=1;i<=range;i++){
+        const nx = player.x + dx*i;
+        const ny = player.y + dy*i;
+        if(nx<0||ny<0||nx>=W||ny>=H) break;
+        if(map[ny][nx]===TILE_WALL) break;
+        const m = monsterAt(nx,ny);
+        if(m){
+          m.frozen = Math.max(m.frozen, 2 + Math.floor(sp/3)); // turns
+          m.hitFlash = 260;
+          addHitFx(nx,ny, 1.0);
+          frozenCount++;
+          if(frozenCount>=maxTargets) break;
+        }
+      }
+      if(frozenCount===0) log("Никого не задело.");
+      endPlayerTurn();
+      return true;
+    }
+
+    return false;
+  }
+
+  // ================= A* Pathfinding =================
+  // Returns next step (x,y) from (sx,sy) towards (gx,gy). Obstacles: walls + other monsters.
+  function astarNextStep(sx,sy,gx,gy){
+    // if already adjacent-ish, move directly
+    if(Math.abs(sx-gx)+Math.abs(sy-gy) === 1) return {x:gx,y:gy};
+
+    const key = (x,y)=> x + "," + y;
+    const open = [];
+    const came = new Map();
+    const gScore = new Map();
+    const fScore = new Map();
+
+    function h(x,y){ return Math.abs(x-gx)+Math.abs(y-gy); }
+
+    const startK = key(sx,sy);
+    gScore.set(startK, 0);
+    fScore.set(startK, h(sx,sy));
+    open.push({x:sx,y:sy,f:fScore.get(startK)});
+
+    const blocked = new Set();
+    for(const mm of monsters){
+      blocked.add(key(mm.x,mm.y));
+    }
+    // allow goal cell (player cell) to be considered
+    blocked.delete(key(gx,gy));
+
+    const maxIters = 1200; // safety
+    let iters = 0;
+
+    while(open.length && iters++ < maxIters){
+      // pop lowest f
+      open.sort((a,b)=>a.f-b.f);
+      const cur = open.shift();
+      const ck = key(cur.x,cur.y);
+
+      if(cur.x===gx && cur.y===gy){
+        // reconstruct: walk back to start, then take last step after start
+        let backK = ck;
+        let back = {x:gx,y:gy};
+        while(came.has(backK)){
+          const prev = came.get(backK);
+          if(prev.x===sx && prev.y===sy){
+            return {x: back.x, y: back.y};
+          }
+          back = {x: prev.x, y: prev.y};
+          backK = key(prev.x, prev.y);
+        }
+        return null;
+      }
+
+      const curG = gScore.get(ck) ?? Infinity;
+
+      const neigh = [
+        {x:cur.x+1,y:cur.y},{x:cur.x-1,y:cur.y},
+        {x:cur.x,y:cur.y+1},{x:cur.x,y:cur.y-1},
+      ];
+      for(const nb of neigh){
+        if(nb.x<0||nb.y<0||nb.x>=W||nb.y>=H) continue;
+        if(map[nb.y][nb.x]===TILE_WALL) continue;
+        const nk = key(nb.x,nb.y);
+        if(blocked.has(nk)) continue;
+
+        const tentative = curG + 1;
+        if(tentative < (gScore.get(nk) ?? Infinity)){
+          came.set(nk, {x:cur.x,y:cur.y});
+          gScore.set(nk, tentative);
+          const f = tentative + h(nb.x,nb.y);
+          fScore.set(nk, f);
+          if(!open.some(o=>o.x===nb.x && o.y===nb.y)){
+            open.push({x:nb.x,y:nb.y,f});
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  // ================= Monster AI =================
+  function monstersTurn(){
+    for(const m of monsters){
+      if(gameOver) return;
+
+      if(m.frozen > 0){
+        m.frozen--;
+        continue;
+      }
+
+      const inSight = (Math.hypot(m.x-player.x, m.y-player.y) <= FOV_R+3) && los(m.x,m.y,player.x,player.y);
+
+      // Attack if adjacent
+      if(Math.abs(m.x-player.x) + Math.abs(m.y-player.y) === 1){
+        monsterAttack(m);
+        continue;
+      }
+
+      let nx = m.x, ny = m.y;
+
+      if(inSight){
+        // A* step towards player
+        const step = astarNextStep(m.x,m.y,player.x,player.y);
+        if(step){
+          // step might be player tile; if so, attack handled next turn; we avoid stepping onto player tile
+          if(step.x===player.x && step.y===player.y){
+            // shouldn't happen due to adjacency check, but keep safe
+          } else {
+            nx = step.x; ny = step.y;
+          }
+        } else {
+          // fallback: greedy
+          const vx = player.x - m.x;
+          const vy = player.y - m.y;
+          if(Math.abs(vx) > Math.abs(vy)) nx = m.x + Math.sign(vx);
+          else ny = m.y + Math.sign(vy);
+        }
+      } else if(Math.random()<0.10){
+        // wandering
+        const dirs = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}];
+        const d = dirs[rand(0,3)];
+        nx = m.x + d.x; ny = m.y + d.y;
+      }
+
+      if(nx===m.x && ny===m.y) continue;
+      if(!isWalkable(nx,ny)) continue;
+      if(monsterAt(nx,ny)) continue;
+      // don't step onto player
+      if(nx===player.x && ny===player.y) continue;
+
+      m.x=nx; m.y=ny;
+    }
+  }
+
+  // ================= Turn actions =================
+  function tryMove(dx,dy){
+    if(gameOver) return;
+    if(perkModal.style.display==="flex") return;
+
+    // if in castMode, treat arrows as direction choice to cast
+    if(castMode){
+      castInDirection(dx,dy);
+      updateUI(); refreshInventoryUI();
+      return;
+    }
+
+    const nx = player.x + dx, ny = player.y + dy;
+
+    const m = monsterAt(nx,ny);
+    if(m){
+      playerAttack(m);
+      endPlayerTurn();
+      return;
+    }
+
+    if(!isWalkable(nx,ny)){
+      log("Там стена.");
+      shakeT = 70; shakePow = Math.max(shakePow, 2.0);
+      return;
+    }
+
+    player.x=nx; player.y=ny;
+
+    // pickup
+    const it = itemAt(player.x, player.y);
+    if(it){
+      if(it.kind==="potion"){
+        player.potions++;
+        log("Ты поднял зелье.");
+      } else if(it.kind==="scroll"){
+        player.scrolls[it.subkind] = (player.scrolls[it.subkind]||0) + 1;
+        log(`Ты поднял: ${it.name}`);
+      } else if(it.kind==="weapon" || it.kind==="armor"){
+        // auto-pick: store in "bag" (we keep only up to 2 extra items for simplicity)
+        // We'll store as player.bag = [] items; not existed previously => create
+        player.bag ??= [];
+        if(player.bag.length >= 6){
+          log("Сумка полна (6). Экипируй что-то, чтобы освободить место.");
+        } else {
+          player.bag.push({...it});
+          log(`Ты поднял: ${it.name}`);
+        }
+      }
+      items = items.filter(ii=>ii!==it);
+      refreshInventoryUI();
+    }
+
+    // stairs
+    if(player.x===stairs.x && player.y===stairs.y){
+      log("Ты спустился на следующий этаж.");
+      nextFloor();
+      return;
+    }
+
+    endPlayerTurn();
+  }
+
+  function waitTurn(){
+    if(gameOver) return;
+    if(perkModal.style.display==="flex") return;
+    if(castMode){
+      castMode = null;
+      log("Каст отменён.");
+      return;
+    }
+    log("Ты ждёшь ход.");
+    endPlayerTurn();
+  }
+
+  function drinkPotion(){
+    if(gameOver) return;
+    if(perkModal.style.display==="flex") return;
+    if(player.potions<=0){ log("Нет зелий."); return; }
+    player.potions--;
+    const heal = rand(4,7);
+    const before = player.hp;
+    player.hp = Math.min(player.maxHp, player.hp + heal);
+    log(`Ты выпил зелье (+${player.hp-before} HP).`);
+    refreshInventoryUI();
+    endPlayerTurn();
+  }
+
+  function endPlayerTurn(){
+    computeFOV();
+    monstersTurn();
+    computeFOV();
+    updateUI();
+    refreshInventoryUI();
+  }
+
+  function nextFloor(){
+    floorNum++;
+    const rooms = newMap();
+    // keep player progression & equipment; respawn enemies/items
+    const prev = player;
+    spawnEntities(rooms);
+
+    // restore progression and equipment
+    player.level = prev.level;
+    player.xp = prev.xp;
+    player.nextXp = prev.nextXp;
+    player.baseAtk = prev.baseAtk;
+    player.baseDef = prev.baseDef;
+    player.spellPower = prev.spellPower;
+    player.weapon = prev.weapon;
+    player.armor = prev.armor;
+    player.bag = prev.bag || [];
+    player.potions = prev.potions;
+    player.scrolls = prev.scrolls;
+
+    // keep hp/mp but with small reward
+    player.maxHp = prev.maxHp + (floorNum%2===0?1:0);
+    player.hp = Math.min(player.maxHp, prev.hp + 2);
+    player.maxMp = prev.maxMp + 1;
+    player.mp = Math.min(getMaxMp(), prev.mp + 1);
+
+    computeFOV();
+    updateUI();
+    refreshInventoryUI();
+  }
+
+  // ================= Render =================
+  function drawFloorTile(x,y,vis){
+    const X=x*TILE, Y=y*TILE;
+    const base = vis ? 0.16 : 0.08;
+    ctx.fillStyle = `rgba(16,185,129,${base})`;
+    ctx.fillRect(X,Y,TILE,TILE);
+    ctx.fillStyle = `rgba(255,255,255,${vis?0.05:0.03})`;
+    ctx.fillRect(X + ((x*7+y*13)% (TILE-2)), Y + ((x*11+y*5)% (TILE-2)), 2, 1);
+    ctx.fillStyle = `rgba(0,0,0,${vis?0.10:0.14})`;
+    ctx.fillRect(X, Y+TILE-1, TILE, 1);
+  }
+  function drawWallTile(x,y,vis){
+    const X=x*TILE, Y=y*TILE;
+    const a = vis ? 0.24 : 0.14;
+    ctx.fillStyle = `rgba(148,163,184,${a})`;
+    ctx.fillRect(X,Y,TILE,TILE);
+    ctx.fillStyle = `rgba(0,0,0,${vis?0.18:0.12})`;
+    ctx.fillRect(X, Y+Math.floor(TILE/2), TILE, 1);
+    ctx.fillRect(X+Math.floor(TILE/2), Y, 1, TILE);
+    ctx.fillStyle = `rgba(0,0,0,${vis?0.22:0.16})`;
+    ctx.fillRect(X, Y+TILE-1, TILE, 1);
+  }
+
+  function drawHpBar(tileX,tileY, hp, maxHp, color="rgba(248,113,113,0.95)"){
+    const X=tileX*TILE, Y=tileY*TILE;
+    const w = TILE-4;
+    const pct = maxHp<=0 ? 0 : Math.max(0, Math.min(1, hp/maxHp));
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillRect(X+2, Y+2, w, 3);
+    ctx.fillStyle = color;
+    ctx.fillRect(X+2, Y+2, Math.max(1, Math.floor(w*pct)), 3);
+  }
+
+  function render(){
+    // camera shake
+    let offX=0, offY=0;
+    if(shakeT>0){
+      const p = shakePow * (shakeT/130);
+      offX = (Math.random()*2-1)*p;
+      offY = (Math.random()*2-1)*p;
+    }
+
+    // camera centering on player
+    const viewW = window.innerWidth;
+    const viewH = window.innerHeight;
+
+    const mapPxW = W*TILE;
+    const mapPxH = H*TILE;
+
+    let camX = player.x*TILE + TILE/2 - viewW/2;
+    let camY = player.y*TILE + TILE/2 - viewH/2;
+    camX = Math.max(0, Math.min(camX, mapPxW - viewW));
+    camY = Math.max(0, Math.min(camY, mapPxH - viewH));
+
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(0,0,window.innerWidth, window.innerHeight);
+
+    // background
+    ctx.fillStyle = "#040814";
+    ctx.fillRect(0,0,window.innerWidth, window.innerHeight);
+
+    ctx.save();
+    ctx.translate(-camX + offX, -camY + offY);
+
+    // tiles
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        if(!explored[y][x]) continue;
+        const vis = visible[y][x];
+        if(map[y][x]===TILE_WALL) drawWallTile(x,y,vis);
+        else drawFloorTile(x,y,vis);
+      }
+    }
+
+    // stairs/items
+    if(visible[stairs.y][stairs.x]) drawSprite(SPR.stairs, stairs.x*TILE, stairs.y*TILE-2, TILE, TILE);
+    for(const it of items){
+      if(!visible[it.y][it.x]) continue;
+      drawSprite(itemIcon(it), it.x*TILE, it.y*TILE-2, TILE, TILE);
+    }
+
+    // monsters
+    for(const m of monsters){
+      if(!visible[m.y][m.x]) continue;
+      const bob = Math.sin((animT/180) + (m.x+m.y)) * 1.2;
+      const safeType = SPR[m.type] ? m.type : "goblin";
+      const frame = (m.hitFlash>0) ? spriteFrameHit(safeType, animT) : spriteFrameIdle(safeType, animT);
+      drawSprite(frame, m.x*TILE, m.y*TILE-3 + bob, TILE, TILE);
+
+      // frozen overlay
+      if(m.frozen>0){
+        ctx.fillStyle="rgba(96,165,250,0.22)";
+        ctx.fillRect(m.x*TILE, m.y*TILE, TILE, TILE);
+      }
+      drawHpBar(m.x,m.y,m.hp,m.maxHp);
+    }
+
+    // player
+    {
+      const bob = Math.sin(animT/170)*1.4;
+      const frame = (player.hitFlash>0) ? spriteFrameHit("player", animT) : spriteFrameIdle("player", animT);
+      drawSprite(frame, player.x*TILE, player.y*TILE-3 + bob, TILE, TILE);
+      drawHpBar(player.x, player.y, player.hp, player.maxHp, "rgba(52,211,153,0.95)");
+    }
+
+    // particles
+    for(const p of particles){
+      const t = p.life / p.ttl;
+      const a = 1 - t;
+      ctx.globalAlpha = a;
+      drawSprite(SPR.heart, p.x-6, p.y-6, 12, 12);
+    }
+    ctx.globalAlpha = 1;
+
+    // fog-of-war darkening
+    for(let y=0;y<H;y++){
+      for(let x=0;x<W;x++){
+        if(explored[y][x] && !visible[y][x]){
+          ctx.fillStyle="rgba(0,0,0,0.42)";
+          ctx.fillRect(x*TILE,y*TILE,TILE,TILE);
+        }
+      }
+    }
+
+    // castMode indicator near player
+    if(castMode){
+      ctx.fillStyle="rgba(255,255,255,0.10)";
+      ctx.fillRect(player.x*TILE, player.y*TILE, TILE, TILE);
+      const icon = (castMode==="fireball") ? SPR.fire : SPR.ice;
+      drawSprite(icon, player.x*TILE+2, player.y*TILE+2, TILE-4, TILE-4);
+    }
+
+    ctx.restore();
+
+    // screen overlay
+    if(hitStopT>0){
+      ctx.fillStyle="rgba(255,255,255,0.12)";
+      ctx.fillRect(0,0,window.innerWidth, window.innerHeight);
+    }
+    if(gameOver){
+      ctx.fillStyle="rgba(0,0,0,.60)";
+      ctx.fillRect(0,0,window.innerWidth, window.innerHeight);
+      ctx.fillStyle="#e5e7eb";
+      ctx.font="26px system-ui,Segoe UI,Roboto,Arial";
+      ctx.textAlign="center";
+      ctx.fillText("Ты погиб ☠", window.innerWidth/2, window.innerHeight/2 - 12);
+      ctx.font="14px system-ui,Segoe UI,Roboto,Arial";
+      ctx.fillStyle="#aab3c2";
+      ctx.fillText("Нажми «R» для новой игры", window.innerWidth/2, window.innerHeight/2 + 18);
+    }
+  }
+
+  // ================= Inventory UI =================
+  function iconCanvas(cell){
+    const ic = document.createElement("canvas");
+    ic.width = 32; ic.height = 32;
+    const g = ic.getContext("2d");
+    g.imageSmoothingEnabled = false;
+    const sx = cell.c*S, sy = cell.r*S;
+    g.drawImage(sheet, sx, sy, S, S, 0, 0, 32, 32);
+    return ic;
+  }
+
+  function equipItem(item){
+    if(item.kind==="weapon"){
+      player.weapon = {...item};
+      log(`Экипировано: ${item.name}`);
+    } else if(item.kind==="armor"){
+      player.armor = {...item};
+      log(`Надето: ${item.name}`);
+    }
+    updateUI();
+    refreshInventoryUI();
+  }
+
+  function refreshInventoryUI(){
+    invEl.innerHTML = "";
+
+    // Slot 1: Potion
+    {
+      const slot = document.createElement("div");
+      slot.className="slot";
+      slot.appendChild(iconCanvas(SPR.potion));
+      if(player.potions>0){
+        const c=document.createElement("div"); c.className="count"; c.textContent=String(player.potions); slot.appendChild(c);
+      }
+      slot.dataset.tip = "Зелье лечения: +4…7 HP.\nКлик — выпить.";
+      slot.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mouseleave",hideTip);
+      slot.addEventListener("click",()=>drinkPotion());
+      invEl.appendChild(slot);
+    }
+
+    // Slot 2: Scroll Fireball
+    {
+      const slot = document.createElement("div");
+      slot.className="slot";
+      slot.appendChild(iconCanvas(SPR.scroll));
+      slot.appendChild(iconCanvas(SPR.fire)).style.position="absolute";
+      slot.lastChild.style.width="18px"; slot.lastChild.style.height="18px";
+      slot.lastChild.style.left="8px"; slot.lastChild.style.top="8px";
+      if(player.scrolls.fireball>0){
+        const c=document.createElement("div"); c.className="count"; c.textContent=String(player.scrolls.fireball); slot.appendChild(c);
+      }
+      slot.dataset.tip = `${SCROLLS.fireball.name}\n${SCROLLS.fireball.desc}\nКлик — режим каста (потом стрелка).`;
+      slot.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mouseleave",hideTip);
+      slot.addEventListener("click",()=>startCast("fireball"));
+      invEl.appendChild(slot);
+    }
+
+    // Slot 3: Scroll Freeze
+    {
+      const slot = document.createElement("div");
+      slot.className="slot";
+      slot.appendChild(iconCanvas(SPR.scroll));
+      slot.appendChild(iconCanvas(SPR.ice)).style.position="absolute";
+      slot.lastChild.style.width="18px"; slot.lastChild.style.height="18px";
+      slot.lastChild.style.left="8px"; slot.lastChild.style.top="8px";
+      if(player.scrolls.freeze>0){
+        const c=document.createElement("div"); c.className="count"; c.textContent=String(player.scrolls.freeze); slot.appendChild(c);
+      }
+      slot.dataset.tip = `${SCROLLS.freeze.name}\n${SCROLLS.freeze.desc}\nКлик — режим каста (потом стрелка).`;
+      slot.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mouseleave",hideTip);
+      slot.addEventListener("click",()=>startCast("freeze"));
+      invEl.appendChild(slot);
+    }
+
+    // Equipped weapon / armor slots
+    {
+      const slotW = document.createElement("div");
+      slotW.className="slot";
+      const tag=document.createElement("div"); tag.className="tag"; tag.textContent="W"; slotW.appendChild(tag);
+      slotW.appendChild(iconCanvas(player.weapon?.subkind==="staff" ? SPR.staff : SPR.sword));
+      slotW.dataset.tip = player.weapon
+        ? `Оружие: ${player.weapon.name}\nATK +${player.weapon.atk||0}\nMP +${player.weapon.mp||0}\nСила магии +${player.weapon.spellPower||0}`
+        : "Оружие: нет\nПодними меч/посох и экипируй из сумки.";
+      slotW.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slotW.dataset.tip));
+      slotW.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slotW.dataset.tip));
+      slotW.addEventListener("mouseleave",hideTip);
+      invEl.appendChild(slotW);
+
+      const slotA = document.createElement("div");
+      slotA.className="slot";
+      const tag2=document.createElement("div"); tag2.className="tag"; tag2.textContent="A"; slotA.appendChild(tag2);
+      slotA.appendChild(iconCanvas(SPR.armor));
+      slotA.dataset.tip = player.armor
+        ? `Броня: ${player.armor.name}\nDEF +${player.armor.def||0}`
+        : "Броня: нет\nПодними броню и экипируй из сумки.";
+      slotA.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slotA.dataset.tip));
+      slotA.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slotA.dataset.tip));
+      slotA.addEventListener("mouseleave",hideTip);
+      invEl.appendChild(slotA);
+    }
+
+    // Bag slots (up to 6)
+    player.bag ??= [];
+    const bagSlots = 6;
+    for(let i=0;i<bagSlots;i++){
+      const slot = document.createElement("div");
+      slot.className="slot";
+      const it = player.bag[i];
+      if(it){
+        slot.appendChild(iconCanvas(itemIcon(it)));
+        slot.dataset.tip = (it.kind==="weapon")
+          ? `${it.name}\nATK +${it.atk||0}\nMP +${it.mp||0}\nСила магии +${it.spellPower||0}\nКлик — экипировать\nShift+клик — выбросить`
+          : `${it.name}\nDEF +${it.def||0}\nКлик — надеть\nShift+клик — выбросить`;
+        slot.addEventListener("click",(e)=>{
+          if(e.shiftKey){
+            log(`Выброшено: ${it.name}`);
+            player.bag.splice(i,1);
+            refreshInventoryUI();
+            return;
+          }
+          equipItem(it);
+        });
+      } else {
+        slot.style.cursor="default";
+        slot.dataset.tip = "Пустой слот сумки.";
+      }
+      slot.addEventListener("mouseenter",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mousemove",(e)=>showTip(e.clientX,e.clientY,slot.dataset.tip));
+      slot.addEventListener("mouseleave",hideTip);
+      invEl.appendChild(slot);
+    }
+  }
+
+  // ================= UI update =================
+  function updateUI(){
+    hpEl.textContent = `HP: ${player.hp}/${player.maxHp}`;
+    mpEl.textContent = `MP: ${player.mp}/${getMaxMp()}`;
+    lvlEl.textContent = `Floor: ${floorNum}`;
+    statsEl.textContent = `ATK ${getAtk()} · DEF ${getDef()} · SP ${getSpellPower()}`;
+    xpEl.textContent = `LV ${player.level} · XP ${player.xp}/${player.nextXp}`;
+  }
+
+  // ================= Input =================
+  function onKey(e){
+    const k = e.key;
+    const prevent = ["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"," ","w","a","s","d","W","A","S","D","Enter","r","R","1","2","f","F","h","H","Escape"];
+    if(prevent.includes(k)) e.preventDefault();
+
+    // Esc cancels cast
+    if(k==="Escape"){
+      if(castMode){ castMode=null; log("Каст отменён."); return; }
+      return;
+    }
+
+    if(k==="f"||k==="F") return toggleFullscreen();
+    if(k==="h"||k==="H"){
+      hudHidden = !hudHidden;
+      hud.style.display = hudHidden ? "none" : "block";
+      return;
+    }
+
+    if(k==="1") return startCast("fireball");
+    if(k==="2") return startCast("freeze");
+
+    if(k==="ArrowUp"||k==="w"||k==="W") return tryMove(0,-1);
+    if(k==="ArrowDown"||k==="s"||k==="S") return tryMove(0,1);
+    if(k==="ArrowLeft"||k==="a"||k==="A") return tryMove(-1,0);
+    if(k==="ArrowRight"||k==="d"||k==="D") return tryMove(1,0);
+    if(k===" ") return waitTurn();
+    if(k==="Enter") return drinkPotion();
+    if(k==="r"||k==="R") return newGame();
+  }
+  window.addEventListener("keydown", onKey, {passive:false});
+
+  // Buttons
+  btnNew.addEventListener("click", ()=>newGame());
+  btnPotion.addEventListener("click", ()=>drinkPotion());
+  btnFS.addEventListener("click", ()=>toggleFullscreen());
+
+  // ================= Game loop =================
+  function frame(t){
+    const dtRaw = Math.min(40, t - lastT);
+    lastT = t;
+
+    const slow = hitStopT > 0 ? 0.20 : 1.0;
+    const dt = dtRaw * slow;
+    animT += dt;
+
+    if(shakeT > 0) shakeT -= dtRaw;
+    if(hitStopT > 0) hitStopT -= dtRaw;
+
+    if(player && player.hitFlash>0) player.hitFlash -= dtRaw;
+    for(const m of (monsters||[])){
+      if(m.hitFlash>0) m.hitFlash -= dtRaw;
+    }
+    updateParticles(dtRaw);
+
+    render();
+    requestAnimationFrame(frame);
+  }
+
+  // ================= New game =================
+  function newGame(){
+    clearLog();
+    hideTip();
+    perkModal.style.display="none";
+    perkModal.setAttribute("aria-hidden","true");
+    castMode = null;
+    gameOver = false;
+
+    floorNum = 1;
+    const rooms = newMap();
+    spawnEntities(rooms);
+    computeFOV();
+    updateUI();
+    refreshInventoryUI();
+
+    log("Ты проснулся в подземелье… (и ты очень милый 😺)");
+    log("Подсказка: 1/2 → выбери направление стрелкой.");
+    log("Враги используют A*: умеют обходить стены.");
+  }
+
+  // Start
+  newGame();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
